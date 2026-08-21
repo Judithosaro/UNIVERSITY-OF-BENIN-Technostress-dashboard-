@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Raw Data — Technostress Study{% endblock %}
+{% block body %}
+
+<div class="dash-header">
+  <div>
+    <p class="dash-eyebrow">University of Benin · Final Year Research · Admin Only</p>
+    <p class="dash-title">Raw Response Data</p>
+    <p class="dash-sub">One row per respondent, with their own average score per dimension</p>
+  </div>
+  <div style="display:flex; align-items:center; gap:18px;">
+    <a href="{{ url_for('dashboard') }}" class="logout-link" style="color:var(--amber); font-weight:600;">← Dashboard</a>
+    <a href="{{ url_for('admin_logout') }}" class="logout-link">Log out →</a>
+  </div>
+</div>
+
+<div class="dash-wrap">
+  <div id="empty" class="empty-note" style="display:none;">No responses yet.</div>
+
+  <div id="table-wrap" class="chart-card full" style="overflow-x:auto;">
+    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; gap:12px; flex-wrap:wrap;">
+      <input type="text" id="filter-box" placeholder="Filter by level, department, gender…" style="max-width:280px;">
+      <span id="row-count" style="font-size:12.5px; color:var(--ink-soft);"></span>
+    </div>
+    <table id="data-table" class="data-table">
+      <thead><tr id="table-head"></tr></thead>
+      <tbody id="table-body"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+let allRows = [];
+let dimLabels = {};
+
+fetch("{{ url_for('api_raw_data') }}")
+  .then(r => r.json())
+  .then(data => {
+    allRows = data.rows;
+    dimLabels = data.dimension_labels;
+
+    if (allRows.length === 0) {
+      document.getElementById('empty').style.display = 'block';
+      document.getElementById('table-wrap').style.display = 'none';
+      return;
+    }
+
+    const head = document.getElementById('table-head');
+    const cols = ['id', 'level', 'department', 'gender', 'age_range', 'device_hours', ...Object.keys(dimLabels)];
+    const labels = { id: '#', level: 'Level', department: 'Department', gender: 'Gender', age_range: 'Age', device_hours: 'Device use', ...dimLabels };
+    head.innerHTML = cols.map(c => `<th>${labels[c]}</th>`).join('');
+
+    render(allRows);
+
+    document.getElementById('filter-box').addEventListener('input', (e) => {
+      const q = e.target.value.toLowerCase();
+      const filtered = allRows.filter(r =>
+        [r.level, r.department, r.gender, r.age_range, r.device_hours].join(' ').toLowerCase().includes(q)
+      );
+      render(filtered);
+    });
+  });
+
+function render(rows) {
+  const body = document.getElementById('table-body');
+  const cols = ['id', 'level', 'department', 'gender', 'age_range', 'device_hours', ...Object.keys(dimLabels)];
+  body.innerHTML = rows.map(r => `<tr>${cols.map(c => `<td>${r[c] === null ? '—' : r[c]}</td>`).join('')}</tr>`).join('');
+  document.getElementById('row-count').textContent = `${rows.length} of ${allRows.length} responses`;
+}
+</script>
+{% endblock %}
