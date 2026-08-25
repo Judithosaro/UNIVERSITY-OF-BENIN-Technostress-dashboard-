@@ -360,11 +360,6 @@ def login_required(f):
 # Public routes
 # ---------------------------------------------------------------------------
 @app.route("/")
-def welcome():
-    return render_template("welcome.html")
-
-
-@app.route("/survey")
 def questionnaire():
     return render_template(
         "questionnaire.html",
@@ -410,39 +405,6 @@ def thank_you():
     return render_template("thank_you.html")
 
 
-@app.route("/api/public-summary")
-def api_public_summary():
-    """Aggregate-only technostress breakdown for the thank-you page.
-    No individual responses or identifying fields are exposed — just the
-    average score per techno-stress dimension, so participants can see
-    which issue affects students most."""
-    db = get_db()
-    rows = db.execute("SELECT * FROM responses").fetchall()
-
-    def avg(values):
-        values = [v for v in values if v is not None]
-        return round(sum(values) / len(values), 2) if values else 0
-
-    dimension_averages = {}
-    for dim_key, dim in DIMENSIONS.items():
-        item_count = len(dim["statements"])
-        vals = []
-        for row in rows:
-            item_vals = [row[f"{dim_key}_{i}"] for i in range(1, item_count + 1)]
-            item_vals = [v for v in item_vals if v is not None]
-            if item_vals:
-                vals.append(sum(item_vals) / len(item_vals))
-        dimension_averages[dim_key] = {
-            "label": dim["label"],
-            "average": avg(vals),
-        }
-
-    return jsonify({
-        "total_responses": len(rows),
-        "dimension_averages": dimension_averages,
-    })
-
-
 # ---------------------------------------------------------------------------
 # Admin routes
 # ---------------------------------------------------------------------------
@@ -482,194 +444,6 @@ def dashboard():
         username=session.get("admin_username"),
         sheet_connected=sheet_connected,
     )
-
-
-@app.route("/admin/analysis")
-@login_required
-def analysis():
-    return render_template("admin_analysis.html")
-
-
-@app.route("/admin/data")
-@login_required
-def raw_data():
-    return render_template("admin_data.html")
-
-
-@app.route("/api/raw-data")
-@login_required
-def api_raw_data():
-    """One row per respondent: demographics plus their own average score
-    per dimension — lets you drill into individual responses rather than
-    just the aggregate dashboard numbers."""
-    db = get_db()
-    rows = db.execute("SELECT * FROM responses ORDER BY id").fetchall()
-
-    def row_dim_avg(row, dim_key, item_count):
-        vals = [row[f"{dim_key}_{i}"] for i in range(1, item_count + 1)]
-        vals = [v for v in vals if v is not None]
-        return round(sum(vals) / len(vals), 2) if vals else None
-
-    out = []
-    for row in rows:
-        entry = {
-            "id": row["id"],
-            "level": row["level"] or "—",
-            "department": row["department"] or "—",
-            "gender": row["gender"] or "—",
-            "age_range": row["age_range"] or "—",
-            "device_hours": row["daily_device_hours"] or "—",
-        }
-        for dim_key, dim in DIMENSIONS.items():
-            entry[dim_key] = row_dim_avg(row, dim_key, len(dim["statements"]))
-        out.append(entry)
-
-    return jsonify({"rows": out, "dimension_labels": {k: v["label"] for k, v in DIMENSIONS.items()}})
-
-
-@app.route("/api/analysis")
-@login_required
-def api_analysis():
-    """Deeper breakdown of the major source(s) of technostress: ranks the
-    five dimensions, then breaks the top dimension down by level and by
-    daily device usage so it's clear *who* is most affected, not just
-    *which* issue."""
-    db = get_db()
-    rows = db.execute("SELECT * FROM responses").fetchall()
-    total = len(rows)
-
-    def dim_score(row, dim_key, item_count):
-        vals = [row[f"{dim_key}_{i}"] for i in range(1, item_count + 1)]
-        vals = [v for v in vals if v is not None]
-        return sum(vals) / len(vals) if vals else None
-
-    def avg(values):
-        values = [v for v in values if v is not None]
-        return round(sum(values) / len(values), 2) if values else 0
-
-    ranked = []
-    for dim_key, dim in DIMENSIONS.items():
-        item_count = len(dim["statements"])
-        scores = [dim_score(row, dim_key, item_count) for row in rows]
-        ranked.append({
-            "key": dim_key,
-            "label": dim["label"],
-            "average": avg(scores),
-            "n": len([s for s in scores if s is not None]),
-        })
-    ranked.sort(key=lambda d: d["average"], reverse=True)
-
-    top = ranked[0] if ranked else None
-    breakdown_by_level = {}
-    breakdown_by_device = {}
-    if top and total:
-        item_count = len(DIMENSIONS[top["key"]]["statements"])
-        for row in rows:
-            score = dim_score(row, top["key"], item_count)
-            if score is None:
-                continue
-            lvl = row["level"] or "Unspecified"
-            breakdown_by_level.setdefault(lvl, []).append(score)
-            dev = row["daily_device_hours"] or "Unspecified"
-            breakdown_by_device.setdefault(dev, []).append(score)
-
-    breakdown_by_level = {k: avg(v) for k, v in breakdown_by_level.items()}
-    breakdown_by_device = {k: avg(v) for k, v in breakdown_by_device.items()}
-
-    return jsonify({
-        "total_responses": total,
-        "ranked": ranked,
-        "top_dimension": top,
-        "breakdown_by_level": breakdown_by_level,
-        "breakdown_by_device": breakdown_by_device,
-    })
-
-
-RECOMMENDATIONS = {
-    "overload": [
-        "Set realistic deadlines for tech-dependent coursework and avoid stacking multiple digital submissions in the same week.",
-        "Encourage lecturers to space out portal-based assignments rather than releasing them all at once.",
-        "Teach basic workload/time-management techniques (e.g. task batching) alongside technology use.",
-    ],
-    "invasion": [
-        "Set clear boundaries for after-hours academic communication (e.g. no expectation of replies after a set time).",
-        "Encourage scheduled 'offline' periods where students are not expected to check school platforms.",
-        "Promote awareness that constant availability is not a requirement for academic success.",
-    ],
-    "complexity": [
-        "Provide short orientation sessions whenever new academic software or platforms are introduced.",
-        "Create simple how-to guides or video walkthroughs for commonly used school technology.",
-        "Pair less tech-confident students with peer mentors for onboarding support.",
-    ],
-    "insecurity": [
-        "Normalize varying skill levels — remind students that proficiency differences are expected, not a deficiency.",
-        "Encourage peer knowledge-sharing spaces (study groups, forums) instead of competitive comparison.",
-        "Highlight that technical skill is only one part of academic performance, not the whole measure.",
-    ],
-    "uncertainty": [
-        "Communicate planned changes to academic platforms in advance, with enough lead time to adjust.",
-        "Keep a stable 'core' set of tools per semester rather than frequently switching platforms.",
-        "Offer brief update briefings whenever a significant tech change is rolled out.",
-    ],
-}
-
-
-@app.route("/api/insights")
-@login_required
-def api_insights():
-    """Deeper diagnostic view for the dashboard: ranks individual survey
-    statements (not just whole dimensions) so it's clear exactly which
-    specific issues are driving stress, plus matching recommendations for
-    the highest-scoring dimension(s)."""
-    db = get_db()
-    rows = db.execute("SELECT * FROM responses").fetchall()
-
-    def avg(values):
-        values = [v for v in values if v is not None]
-        return round(sum(values) / len(values), 2) if values else None
-
-    item_scores = []
-    for dim_key, dim in DIMENSIONS.items():
-        for i, statement in enumerate(dim["statements"], start=1):
-            col = f"{dim_key}_{i}"
-            score = avg([row[col] for row in rows])
-            if score is not None:
-                item_scores.append({
-                    "dimension": dim["label"],
-                    "dimension_key": dim_key,
-                    "statement": statement,
-                    "average": score,
-                })
-
-    item_scores.sort(key=lambda x: x["average"], reverse=True)
-    top_drivers = item_scores[:5]
-
-    dimension_averages = []
-    for dim_key, dim in DIMENSIONS.items():
-        item_count = len(dim["statements"])
-        vals = []
-        for row in rows:
-            iv = [row[f"{dim_key}_{i}"] for i in range(1, item_count + 1)]
-            iv = [v for v in iv if v is not None]
-            if iv:
-                vals.append(sum(iv) / len(iv))
-        dimension_averages.append({
-            "key": dim_key,
-            "label": dim["label"],
-            "average": avg(vals) or 0,
-        })
-    dimension_averages.sort(key=lambda x: x["average"], reverse=True)
-
-    top_dim_key = dimension_averages[0]["key"] if dimension_averages else None
-    recommendations = RECOMMENDATIONS.get(top_dim_key, [])
-
-    return jsonify({
-        "total_responses": len(rows),
-        "top_drivers": top_drivers,
-        "top_dimension": dimension_averages[0] if dimension_averages else None,
-        "recommendations": recommendations,
-        "recommendation_source": DIMENSIONS[top_dim_key]["label"] if top_dim_key else None,
-    })
 
 
 @app.route("/api/summary")
@@ -712,51 +486,11 @@ def api_summary():
         lvl = row["level"] or "Unspecified"
         level_counts[lvl] = level_counts.get(lvl, 0) + 1
 
-    # High-stress respondents by level — each respondent's own average
-    # across every dimension item they answered is compared against a
-    # threshold (3.5 on the 1-5 scale) to flag them as "high stress",
-    # then grouped by level of study.
-    HIGH_STRESS_THRESHOLD = 3.5
-    high_stress_by_level = {}
-    for row in rows:
-        all_item_vals = []
-        for dim_key, dim in DIMENSIONS.items():
-            item_count = len(dim["statements"])
-            all_item_vals += [row[f"{dim_key}_{i}"] for i in range(1, item_count + 1)]
-        all_item_vals = [v for v in all_item_vals if v is not None]
-        if not all_item_vals:
-            continue
-        respondent_avg = sum(all_item_vals) / len(all_item_vals)
-        if respondent_avg >= HIGH_STRESS_THRESHOLD:
-            lvl = row["level"] or "Unspecified"
-            high_stress_by_level[lvl] = high_stress_by_level.get(lvl, 0) + 1
-
-    high_stress_total = sum(high_stress_by_level.values())
-
     # Breakdown by daily device usage
     device_counts = {}
     for row in rows:
         d = row["daily_device_hours"] or "Unspecified"
         device_counts[d] = device_counts.get(d, 0) + 1
-
-    # Responses over time — counts per submission day, based on the real
-    # Google Form timestamp (source_timestamp) when available, so this
-    # reflects when students actually submitted, not when you imported.
-    from dateutil import parser as date_parser
-    daily_counts = {}
-    for row in rows:
-        ts = row["source_timestamp"]
-        if not ts or ts.startswith("hash:"):
-            continue
-        try:
-            day = date_parser.parse(ts, dayfirst=False).date().isoformat()
-        except (ValueError, TypeError):
-            continue
-        daily_counts[day] = daily_counts.get(day, 0) + 1
-
-    responses_over_time = [
-        {"date": d, "count": c} for d, c in sorted(daily_counts.items())
-    ]
 
     return jsonify({
         "total_responses": total,
@@ -765,10 +499,6 @@ def api_summary():
         "stress_distribution": stress_distribution,
         "level_counts": level_counts,
         "device_counts": device_counts,
-        "responses_over_time": responses_over_time,
-        "high_stress_by_level": high_stress_by_level,
-        "high_stress_total": high_stress_total,
-        "high_stress_threshold": HIGH_STRESS_THRESHOLD,
     })
 
 
@@ -969,7 +699,6 @@ def admin_reset_data():
     return render_template("admin_reset.html", count=count)
 
 
-init_db()
-
 if __name__ == "__main__":
+    init_db()
     app.run(debug=True)
